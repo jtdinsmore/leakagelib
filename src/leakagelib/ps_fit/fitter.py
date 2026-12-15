@@ -233,6 +233,74 @@ class Fitter:
 
         return fig
 
+    def display_spectrum(self, params=None, pi_per_bin=3):
+        """
+        Plot the total spectrum and the best-fit model
+
+        Parameters
+        ----------
+        params : array-like, optional
+            Parameter array to plot. Default: the starting values
+        pi_per_bin : int, optional
+            Number of PI intervals to be used per energy bin. Default: 3
+
+        Returns
+        -------
+        The matplotlib Figure
+        """
+        if params is None:
+            params = self._get_start_params()[0]
+
+        first_combo = self.fit_props.combos[0]
+        emin = np.min(first_combo.data.evt_energies)
+        emax = np.max(first_combo.data.evt_energies)
+        e_edges = np.arange(emin, emax, pi_per_bin*0.04)
+        e_centers = (e_edges[1:] + e_edges[:-1]) / 2
+
+        data_spectra = {}
+        pred_spectra_components = {}
+
+        # Get predicted spectrum
+        for combo in self.fit_props.combos:
+            this_data_spectrum = np.histogram(combo.data.evt_energies, e_edges)[0]
+
+            # Infer the predicted spectrum by averaging the events by energy
+            this_pred_spectrum = np.histogram(combo.data.evt_energies, e_edges, weights=combo.spectral_weights)[0] / this_data_spectrum
+            if combo.data_key not in data_spectra:
+                data_spectra[combo.data_key] = this_data_spectrum
+                pred_spectra_components[combo.data_key] = []
+
+            # Patch nan values caused for bins in which no events were detected by filling in with events on both sides
+            if np.any(np.isnan(this_pred_spectrum)):
+                goodmask = np.isfinite(this_pred_spectrum)
+                this_pred_spectrum[~goodmask] = np.interp(e_centers[~goodmask], e_centers[goodmask], this_pred_spectrum[goodmask])
+
+            f = self.fit_data.param_to_value(params, "f", combo.name)
+            pred_spectra_components[combo.data_key].append((this_pred_spectrum * f, combo.name))
+            
+        fig, axs = plt.subplots(nrows=len(data_spectra), sharex=True)
+        if len(data_spectra) == 1:
+            axs = [axs]
+        for ax, name in zip(axs, data_spectra.keys()):
+            data_spec = data_spectra[name]
+            ax.step(e_centers, data_spec, where='mid', color='k')
+            ax.errorbar(e_centers, data_spec, np.sqrt(data_spec), ls='none', lw=1, color='k', capsize=0)
+            total_spec = np.sum([spec for (spec, _) in pred_spectra_components[name]], axis=0)
+            multiplier = np.sum(data_spec) / np.sum(total_spec)
+            ax.plot(e_centers, total_spec * multiplier, label="Total")
+
+            for (component_spec, component_name) in pred_spectra_components[name]:
+                ax.plot(e_centers, component_spec*multiplier, label=component_name)
+
+
+            ax.legend()
+            ax.set_xlim(e_edges[0], e_edges[-1])
+            ax.set_title(f"OBS ID: {name[0]}, DU: {name[1]}")
+            ax.set_xscale("log")
+            ax.set_yscale("log")
+
+        return fig
+
     def fit(self, method="nelder-mead"):
         """
         Fit analytically
